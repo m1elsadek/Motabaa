@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {handler} from '../netlify/functions/create-user.mjs';
+const admin='11111111-1111-4111-8111-111111111111', dep='22222222-2222-4222-8222-222222222222', created='33333333-3333-4333-8333-333333333333';
+process.env.SUPABASE_URL='https://test.supabase.co';process.env.SUPABASE_SERVICE_ROLE_KEY='mock-secret';process.env.SUPABASE_PUBLIC_KEY='mock-public';
+const event={httpMethod:'POST',headers:{authorization:'Bearer mock-user-token'},body:JSON.stringify({name:'موظف',email:'person@example.com',password:'secure-test-password',role:'employee',department_id:dep,active:true})};
+const response=(status,value)=>new Response(JSON.stringify(value),{status});
+let calls=[];let role='admin',insert=true,duplicate=false;
+globalThis.fetch=async (url,opts={})=>{calls.push({url,opts});if(url.endsWith('/auth/v1/user')){assert.equal(opts.headers.Authorization,'Bearer mock-user-token');return response(200,{id:admin})}if(url.includes('select=role,active,auth_user_id'))return response(200,[{role,active:true,auth_user_id:admin}]);if(url.includes('/departments?'))return response(200,[{id:dep}]);if(url.endsWith('/auth/v1/admin/users'))return duplicate?response(422,{error_code:'email_exists'}):response(200,{id:created});if(url.endsWith('/rest/v1/profiles')){assert.equal(JSON.parse(opts.body).auth_user_id,created);return response(insert?201:400,{})}if(url.includes('/profiles?select=id'))return response(200,[]);if(url.endsWith('/auth/v1/admin/users/'+created))return response(200,{});throw Error('unexpected mock URL')};
+assert.equal((await handler({...event,headers:{}})).statusCode,401);assert.equal(calls.length,0);
+role='employee';assert.equal((await handler(event)).statusCode,403);assert.equal(calls.length,2);
+role='admin';calls=[];assert.equal((await handler(event)).statusCode,200);assert.ok(calls.some(c=>c.url.endsWith('/auth/v1/admin/users')));
+insert=false;calls=[];assert.equal((await handler(event)).statusCode,500);assert.ok(calls.some(c=>c.opts.method==='DELETE'));
+insert=true;duplicate=true;calls=[];assert.equal((await handler(event)).statusCode,400);assert.ok(!calls.some(c=>c.url.endsWith('/rest/v1/profiles')));
+console.log('PASS: authorization, role guard, account creation, rollback, duplicate email (mocked API)');
